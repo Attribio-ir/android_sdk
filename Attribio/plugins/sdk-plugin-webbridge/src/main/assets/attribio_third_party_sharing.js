@@ -1,0 +1,25 @@
+function AttribioThirdPartySharing(isEnabled) {
+  this.isEnabled = isEnabled;
+  this.granularOptions = [];
+  this.partnerSharingSettings = [];
+}
+
+AttribioThirdPartySharing.prototype.addGranularOption = function (partnerName, key, value) {
+  if (typeof partnerName !== 'string' || typeof key !== 'string' || typeof value !== 'string') {
+    console.log('[Attribio]: Passed partnerName, key or value is not of string type');
+    return;
+  }
+  this.granularOptions.push(partnerName);
+  this.granularOptions.push(key);
+  this.granularOptions.push(value);
+};
+
+AttribioThirdPartySharing.prototype.addPartnerSharingSetting = function (partnerName, key, value) {
+  if (typeof partnerName !== 'string' || typeof key !== 'string' || typeof value !== 'boolean') {
+    console.log('[Attribio]: Passed partnerName or key is not of string type or value is not of boolean type');
+    return;
+  }
+  this.partnerSharingSettings.push(partnerName);
+  this.partnerSharingSettings.push(key);
+  this.partnerSharingSettings.push(value);
+};

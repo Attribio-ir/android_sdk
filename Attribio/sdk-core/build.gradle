@@ -1,0 +1,265 @@
+apply plugin: 'com.android.library'
+apply plugin: 'maven-publish'
+apply plugin: 'signing'
+
+android {
+    compileSdk rootProject.ext.coreCompileSdkVersion
+
+    publishing {
+        multipleVariants {
+            allVariants()
+            withJavadocJar()
+        }
+    }
+
+    defaultConfig {
+        minSdkVersion rootProject.ext.coreMinSdkVersion
+        targetSdkVersion rootProject.ext.coreTargetSdkVersion
+        consumerProguardFiles 'attribio-proguard-rules.txt'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    namespace 'com.attribio.sdk'
+}
+
+// read local properties
+File localPropsFile = project.rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    Properties p = new Properties()
+    new FileInputStream(localPropsFile).withCloseable { is ->
+        p.load(is)
+    }
+    p.each { name, value ->
+        ext[name] = value
+    }
+}
+
+dependencies {
+    implementation fileTree(dir: 'libs', include: ['*.jar'])
+    /*
+     * according to https://developer.android.com/studio/write/annotations
+     *  If you use annotations in your own library module,
+     *  the annotations are included as part of the Android Archive (AAR) artifact
+     *  in XML format in the annotations.zip file.
+     *  Adding the androidx.annotation dependency doesn't introduce a dependency
+     *  for any downstream users of your library.
+     */
+    implementation 'androidx.annotation:annotation:1.8.0'
+    // Sentry ships two artifacts: `sentry-android` (the Android wrapper) and `sentry` (the plain
+    // Java SDK). sentry-android auto-initializes the global Sentry through a ContentProvider at
+    // startup, which would pollute global state and clobber — or be clobbered by — the host app's
+    // own Sentry. So we use the plain Java SDK and build our own isolated instance in CrashReporter.
+    implementation 'io.sentry:sentry:8.7.0'
+    // Keeps the app process running until queued packages are sent (PackageQueueWorker). 2.7.0 is the
+    // oldest release that sets PendingIntent mutability, which apps targeting Android 12+ require;
+    // Gradle picks the host app's version when it is newer.
+    implementation 'androidx.work:work-runtime:2.7.0'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+task attribioCoreAarRelease(type: Copy) {
+    dependsOn 'assembleRelease'
+
+    from('build/outputs/aar/')
+    include 'sdk-core-release.aar'
+    destinationDir file('build/libs/')
+    rename 'sdk-core-release.aar', 'attribio-sdk-release.aar'
+}
+
+task attribioCoreAarDebug(type: Copy) {
+    dependsOn 'assembleDebug'
+
+    from('build/outputs/aar/')
+    include 'sdk-core-debug.aar'
+    destinationDir file('build/libs/')
+    rename 'sdk-core-debug.aar', 'attribio-sdk-debug.aar'
+}
+
+task attribioCoreJarRelease(type: Jar) {
+    dependsOn 'compileReleaseJavaWithJavac'
+    from('build/intermediates/javac/release/classes/')
+    archiveFileName  = project.provider {"attribio-sdk-release.jar"}
+}
+
+task attribioCoreJarDebug(type: Jar) {
+    dependsOn 'compileDebugJavaWithJavac'
+    from('build/intermediates/javac/debug/classes/')
+    archiveFileName  = project.provider {"attribio-sdk-debug.jar"}
+}
+
+task attribioCoreAndroidSourcesJar(type: Jar) {
+    setArchiveClassifier('sources')
+    from android.sourceSets.main.java.srcDirs
+}
+
+artifacts {
+    archives attribioCoreJarRelease
+    archives attribioCoreAndroidSourcesJar
+}
+afterEvaluate {
+    publishing {
+        publications {
+//        mavenAndroidCoreJar(MavenPublication) {
+//            customizePomForJar(pom)
+//            groupId rootProject.ext.attribioGroupId
+//            artifactId 'attribio-android'
+//            version rootProject.ext.coreVersionName
+//
+//            artifact attribioCoreJarRelease
+//            artifact attribioCoreAndroidJavadocsJar
+//            artifact attribioCoreAndroidSourcesJar
+//        }
+
+            mavenAndroidCoreAar(MavenPublication) {
+                customizePomForAar(pom)
+                groupId rootProject.ext.attribioGroupId
+                artifactId 'attribio-android'
+                version rootProject.ext.coreVersionName
+
+                artifact("$buildDir/outputs/aar/sdk-core-release.aar") {
+                    builtBy tasks.getByPath("attribioCoreAarRelease")
+                }
+//                artifact attribioCoreAndroidJavadocsJar
+                artifact attribioCoreAndroidSourcesJar
+            }
+
+        }
+
+        repositories {
+            maven {
+                if (rootProject.ext.coreVersionName.toString().contains('SNAPSHOT')) {
+                    println "Using Maven SNAPSHOT repository for publishing"
+                    url "https://central.sonatype.com/repository/maven-snapshots/"
+                } else {
+                    url "https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2"
+                }
+                if (project.hasProperty("sonatypeUsername")) {
+                    credentials {
+                        username sonatypeUsername
+                        password sonatypePassword
+                    }
+                }
+            }
+        }
+    }
+    signing {
+        sign publishing.publications.mavenAndroidCoreAar
+    }
+}
+
+def customizePomForJar(pom) {
+    pom.withXml {
+        // Add all items necessary for maven central publication.
+        asNode().children().last() + {
+            resolveStrategy = Closure.DELEGATE_FIRST
+            description 'The Attribio SDK for Android'
+            name 'Attribio Android SDK'
+            url 'https://github.com/yektanet/android_sdk'
+            organization {
+                name 'attribio GmbH'
+                url 'https://attribio.ir'
+            }
+            licenses {
+                license {
+                    name 'MIT License'
+                    url 'http://www.opensource.org/licenses/mit-license.php'
+                }
+            }
+            scm {
+                url 'git@github.com:attribio/android_sdk.git'
+                connection 'scm:git:git@github.com:attribio/android_sdk.git'
+                developerConnection 'scm:git:git@github.com:attribio/android_sdk.git'
+            }
+            developers {
+                developer {
+                    name 'Attribio'
+                }
+            }
+        }
+    }
+}
+
+def customizePomForAar(pom) {
+    pom.withXml {
+        // Remove the existing packaging field, as it has to be overridden with type aar
+        asNode().remove(asNode().get("packaging"))
+
+        // Add all items necessary for maven central publication.
+        asNode().children().last() + {
+            resolveStrategy = Closure.DELEGATE_FIRST
+            description 'The Attribio SDK for Android'
+            name 'Attribio Android SDK'
+            url 'https://github.com/yektanet/android_sdk'
+            packaging 'aar'
+            organization {
+                name 'attribio GmbH'
+                url 'https://attribio.ir'
+            }
+            licenses {
+                license {
+                    name 'MIT License'
+                    url 'http://www.opensource.org/licenses/mit-license.php'
+                }
+            }
+            scm {
+                url 'git@github.com:attribio/android_sdk.git'
+                connection 'scm:git:git@github.com:attribio/android_sdk.git'
+                developerConnection 'scm:git:git@github.com:attribio/android_sdk.git'
+            }
+            developers {
+                developer {
+                    name 'Attribio'
+                }
+            }
+            dependencies {
+                dependency {
+                    groupId 'io.sentry'
+                    artifactId 'sentry'
+                    version '8.7.0'
+                    scope 'runtime'
+                }
+                dependency {
+                    groupId 'androidx.work'
+                    artifactId 'work-runtime'
+                    version '2.7.0'
+                    scope 'runtime'
+                }
+            }
+        }
+    }
+}
+
+model {
+//    tasks.generatePomFileForMavenAndroidCoreJarPublication {
+//        destination = file("${project.buildDir}/generated-pom.xml")
+//    }
+    /* TODO check if/how to replace this tasks
+    tasks.publishMavenAndroidCorePublicationToMavenLocal {
+        dependsOn project.tasks.signArchives
+    }
+    tasks.publishMavenAndroidCorePublicationToMavenRepository {
+        dependsOn project.tasks.signArchives
+    }
+    */
+    tasks.generatePomFileForMavenAndroidCoreAarPublication {
+        destination = file("${project.buildDir}/generated-pom.xml")
+    }
+    /* TODO check if/how to replace this tasks
+    tasks.publishMavenAndroidCoreAARPublicationToMavenLocal {
+        dependsOn project.tasks.signArchives
+    }
+    tasks.publishMavenAndroidCoreAARPublicationToMavenRepository {
+        dependsOn project.tasks.signArchives
+    }
+    */
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
